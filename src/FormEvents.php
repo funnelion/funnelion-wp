@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace FunnelionWP;
 
 use Funnelion\Cookie\Session;
+use Funnelion\FormEvent\Attachment;
 use Funnelion\FormEvent\Request as FormEventRequest;
+use Funnelion\Http\AfterResponse;
 use Throwable;
 use WC_Order;
 use WPCF7_Submission;
@@ -32,7 +34,7 @@ final class FormEvents
         add_action('woocommerce_checkout_order_processed', [$this, 'wooOrder'], 20, 1);
 
         // Generic hook: do_action('funnelion_form_event', ['email'=>..., 'phone'=>...]);
-        add_action('funnelion_form_event', [$this, 'manual'], 10, 2);
+        add_action('funnelion_form_event', [$this, 'manual'], 10, 3);
     }
 
     /** @param mixed $contactForm */
@@ -50,12 +52,32 @@ final class FormEvents
             return;
         }
 
-        $formId = null;
+        // Funnelion registers the form on its Forms screen by this key
+        // and names it after the CF7 title.
+        $formKey  = null;
+        $formName = null;
         if (is_object($contactForm) && method_exists($contactForm, 'id')) {
-            $formId = (int) $contactForm->id();
+            $formKey = 'wp:' . (int) $contactForm->id();
+        }
+        if (is_object($contactForm) && method_exists($contactForm, 'title')) {
+            $formName = (string) $contactForm->title();
         }
 
-        $this->report($this->mapFields($posted), $formId);
+        // Files the visitor uploaded. CF7 deletes them as soon as its mail
+        // is out, so they are read now; one field can hold several.
+        $attachments = [];
+        $uploaded    = method_exists($submission, 'uploaded_files') ? $submission->uploaded_files() : [];
+        foreach (is_array($uploaded) ? $uploaded : [] as $field => $paths) {
+            // CF7 fills a file field's posted value with md5 hashes.
+            unset($posted[$field]);
+            foreach ((array) $paths as $path) {
+                if (is_string($path) && $path !== '') {
+                    $attachments[] = Attachment::fromPath($path, (string) $field);
+                }
+            }
+        }
+
+        $this->report($this->mapFields($posted), $formKey, $formName, $attachments);
     }
 
     /** @param int $orderId */
@@ -75,18 +97,40 @@ final class FormEvents
             'phone' => $order->get_billing_phone(),
         ];
 
-        $this->report($fields, (int) $orderId);
+        // One form for every order — the order id is not a form.
+        $this->report($fields, 'woocommerce:checkout');
     }
 
     /**
+     * do_action('funnelion_form_event', $fields, $form, $formName).
+     *
+     * $form names the form so Funnelion can list it on its Forms screen:
+     * a string key of your choosing ("quote", "calculator") or a numeric
+     * WordPress post id. $formName is its human title. Both optional —
+     * without them every submission lands on one "Website form".
+     *
      * @param array<string,mixed> $fields
-     * @param int|null            $formId
+     * @param int|string|null     $form
+     * @param string|null         $formName
      */
-    public function manual($fields, $formId = null): void
+    public function manual($fields, $form = null, $formName = null): void
     {
-        if (is_array($fields)) {
-            $this->report($this->mapFields($fields), is_numeric($formId) ? (int) $formId : null);
+        if (!is_array($fields)) {
+            return;
         }
+
+        $formKey = null;
+        if (is_int($form) || (is_string($form) && ctype_digit($form))) {
+            $formKey = 'wp:' . (int) $form;
+        } elseif (is_string($form) && trim($form) !== '') {
+            $formKey = trim($form);
+        }
+
+        $this->report(
+            $this->mapFields($fields),
+            $formKey,
+            is_string($formName) && trim($formName) !== '' ? trim($formName) : null,
+        );
     }
 
     /**
@@ -156,8 +200,9 @@ final class FormEvents
 
     /**
      * @param array<string,string> $fields
+     * @param list<Attachment>     $attachments
      */
-    private function report(array $fields, ?int $formId): void
+    private function report(array $fields, ?string $formKey, ?string $formName = null, array $attachments = []): void
     {
         if ($fields === []) {
             Support::log('form event skipped: no recognisable fields');
@@ -171,29 +216,50 @@ final class FormEvents
 
         $settings = Settings::instance();
 
+        // CF7 and admin-ajax handlers run on a REST / AJAX URL; the page
+        // the visitor submitted from is the referrer.
+        $behindApi = wp_doing_ajax() || (defined('REST_REQUEST') && REST_REQUEST);
+
         try {
-            $response = $client->formEventOrNull(new FormEventRequest(
+            $request = new FormEventRequest(
                 ip:          Support::clientIp(),
                 fields:      $fields,
-                // Behind admin-ajax the request URL is admin-ajax.php; the
-                // page the visitor submitted from is the referrer.
-                url:         wp_doing_ajax() ? (Support::referrer() ?? Support::currentUrl()) : Support::currentUrl(),
+                url:         $behindApi ? (Support::referrer() ?? Support::currentUrl()) : Support::currentUrl(),
                 referrer:    Support::referrer(),
                 userAgent:   Support::userAgent(),
                 visitorId:   Session::readFromGlobals(),
-                formId:      $formId,
+                formKey:     $formKey,
+                formName:    $formName,
                 language:    Support::language(),
                 gaClientId:  Support::gaClientId(),
                 gaSessionId: Support::gaSessionId($settings->gaMeasurementId()),
-            ));
-
-            if ($response !== null) {
-                Support::log('form event: status=' . $response->status . ' attribution=' . (string) $response->attributionStatus);
-            } else {
-                Support::log('form event returned null (fail-open)');
-            }
+                attachments: $attachments,
+            );
         } catch (Throwable $e) {
             Support::log('form event threw: ' . $e->getMessage());
+            return;
         }
+
+        $send = static function () use ($client, $request): void {
+            try {
+                $response = $client->formEventOrNull($request);
+                if ($response !== null) {
+                    Support::log('form event: status=' . $response->status . ' attribution=' . (string) $response->attributionStatus);
+                } else {
+                    Support::log('form event returned null (fail-open)');
+                }
+            } catch (Throwable $e) {
+                Support::log('form event threw: ' . $e->getMessage());
+            }
+        };
+
+        // Uploading files takes seconds: send them after the visitor has
+        // the form's answer, so the form never waits on Funnelion.
+        if ($request->carriesFiles()) {
+            AfterResponse::defer($send);
+            return;
+        }
+
+        $send();
     }
 }

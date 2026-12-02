@@ -51,6 +51,7 @@ class ComposerStaticInita66f785ccdf17149b7a2713b64c17c45
         'Funnelion\\Exception\\ServerException' => __DIR__ . '/..' . '/funnelion/sdk/src/Exception/ServerException.php',
         'Funnelion\\Exception\\TimeoutException' => __DIR__ . '/..' . '/funnelion/sdk/src/Exception/TimeoutException.php',
         'Funnelion\\Exception\\ValidationException' => __DIR__ . '/..' . '/funnelion/sdk/src/Exception/ValidationException.php',
+        'Funnelion\\FormEvent\\Attachment' => __DIR__ . '/..' . '/funnelion/sdk/src/FormEvent/Attachment.php',
         'Funnelion\\FormEvent\\Request' => __DIR__ . '/..' . '/funnelion/sdk/src/FormEvent/Request.php',
         'Funnelion\\FormEvent\\Response' => __DIR__ . '/..' . '/funnelion/sdk/src/FormEvent/Response.php',
         'Funnelion\\Html\\ZoneSwapper' => __DIR__ . '/..' . '/funnelion/sdk/src/Html/ZoneSwapper.php',

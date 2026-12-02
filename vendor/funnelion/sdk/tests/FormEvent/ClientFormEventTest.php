@@ -9,6 +9,7 @@ use Funnelion\Config;
 use Funnelion\Exception\AuthenticationException;
 use Funnelion\Exception\TimeoutException;
 use Funnelion\Exception\ValidationException;
+use Funnelion\FormEvent\Attachment;
 use Funnelion\FormEvent\Request;
 use Funnelion\Http\HttpResponse;
 use Funnelion\Http\MockTransport;
@@ -116,6 +117,8 @@ final class ClientFormEventTest extends TestCase
             formId: 7,
             formActionUrl: 'https://example.com/api/contact',
             language: 'lt',
+            formKey: 'wp:7',
+            formName: 'Contact us',
         );
 
         $this->assertSame([
@@ -126,6 +129,8 @@ final class ClientFormEventTest extends TestCase
             'user_agent' => 'UA',
             'visitor_id' => 'uuid',
             'form_id' => 7,
+            'form_key' => 'wp:7',
+            'form_name' => 'Contact us',
             'form_action_url' => 'https://example.com/api/contact',
             'language' => 'lt',
         ], $r->toArray());
@@ -198,5 +203,77 @@ final class ClientFormEventTest extends TestCase
 
         $this->assertNotNull($response);
         $this->assertSame(1, $response->leadEventId);
+    }
+
+    public function testAttachmentsAreSentBase64WithTheUploadTimeout(): void
+    {
+        $transport = new MockTransport();
+        $transport->push(new HttpResponse(200, '{"status":"received","lead_event_id":1,"attribution_status":"no_match"}'));
+
+        $client = new Client(new Config(siteToken: 'tk'), $transport);
+        $client->formEvent(new Request(
+            ip: '203.0.113.42',
+            fields: ['email' => 'jane@example.com'],
+            attachments: [
+                new Attachment('a.pdf', '%PDF', 'failas', 'application/pdf'),
+                new Attachment('b.jpg', 'JPEG', 'failas'),
+                new Attachment('huge.mov', null, 'video', 'video/quicktime', 90_000_000),
+            ],
+        ));
+
+        $sent = $transport->sentRequests[0];
+        $payload = json_decode($sent['body'], true);
+        $this->assertSame(30.0, $sent['timeout']);
+        $this->assertCount(3, $payload['attachments']);
+        $this->assertSame(['filename' => 'a.pdf', 'field' => 'failas', 'content_type' => 'application/pdf', 'size' => 4, 'content_base64' => base64_encode('%PDF')], $payload['attachments'][0]);
+        $this->assertSame('b.jpg', $payload['attachments'][1]['filename']);
+        $this->assertArrayNotHasKey('content_base64', $payload['attachments'][2]);
+        $this->assertSame(90_000_000, $payload['attachments'][2]['size']);
+    }
+
+    public function testWithoutFileBodiesTheShortTimeoutStays(): void
+    {
+        $transport = new MockTransport();
+        $transport->push(new HttpResponse(200, '{"status":"received","lead_event_id":1,"attribution_status":"no_match"}'));
+
+        $client = new Client(new Config(siteToken: 'tk'), $transport);
+        $client->formEvent(new Request(ip: '203.0.113.42', fields: ['email' => 'j@example.com']));
+
+        $sent = $transport->sentRequests[0];
+        $this->assertSame(0.5, $sent['timeout']);
+        $this->assertArrayNotHasKey('attachments', json_decode($sent['body'], true));
+    }
+
+    public function testFilesPastTheBudgetGoAsDescriptions(): void
+    {
+        $nine = str_repeat('a', 9 * 1024 * 1024);
+        $request = new Request(ip: '203.0.113.42', fields: ['email' => 'j@example.com'], attachments: [
+            new Attachment('one.bin', $nine),
+            new Attachment('two.bin', $nine),
+            new Attachment('small.txt', 'hi'),
+        ]);
+
+        $sent = $request->attachmentsToSend();
+        $this->assertNotNull($sent[0]->contents);
+        $this->assertNull($sent[1]->contents);
+        $this->assertSame(9 * 1024 * 1024, $sent[1]->size());
+        $this->assertSame('hi', $sent[2]->contents);
+    }
+
+    public function testFromPathReadsSmallFilesAndDescribesBigOnes(): void
+    {
+        $path = tempnam(sys_get_temp_dir(), 'fnl');
+        file_put_contents($path, 'hello');
+        try {
+            $read = Attachment::fromPath($path, 'failas', 'hello.txt');
+            $described = Attachment::fromPath($path, 'failas', 'hello.txt', maxBytes: 3);
+        } finally {
+            unlink($path);
+        }
+
+        $this->assertSame('hello', $read->contents);
+        $this->assertSame('hello.txt', $read->filename);
+        $this->assertNull($described->contents);
+        $this->assertSame(5, $described->size());
     }
 }

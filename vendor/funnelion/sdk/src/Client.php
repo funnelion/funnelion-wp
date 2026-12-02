@@ -88,7 +88,11 @@ final class Client
      */
     public function formEvent(FormEventRequest $request): FormEventResponse
     {
-        $body = $this->send('/api/v1/form-event', $request->toArray());
+        $body = $this->send(
+            '/api/v1/form-event',
+            $request->toArray(),
+            $request->carriesFiles() ? max($this->config->timeoutSeconds, $this->config->uploadTimeoutSeconds) : null,
+        );
 
         return FormEventResponse::fromArray($body);
     }
@@ -147,7 +151,7 @@ final class Client
      * @param  array<string, mixed>  $payload
      * @return array<string, mixed>
      */
-    private function send(string $path, array $payload): array
+    private function send(string $path, array $payload, ?float $timeoutSeconds = null): array
     {
         $http = $this->transport->send(
             method: 'POST',
@@ -159,7 +163,7 @@ final class Client
                 'User-Agent' => $this->config->userAgent,
             ],
             body: (string) json_encode($payload, JSON_THROW_ON_ERROR),
-            timeoutSeconds: $this->config->timeoutSeconds,
+            timeoutSeconds: $timeoutSeconds ?? $this->config->timeoutSeconds,
         );
 
         return $this->parseJsonBody($http->statusCode, $http->body);

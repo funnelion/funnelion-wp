@@ -27,6 +27,7 @@ return array(
     'Funnelion\\Exception\\ServerException' => $vendorDir . '/funnelion/sdk/src/Exception/ServerException.php',
     'Funnelion\\Exception\\TimeoutException' => $vendorDir . '/funnelion/sdk/src/Exception/TimeoutException.php',
     'Funnelion\\Exception\\ValidationException' => $vendorDir . '/funnelion/sdk/src/Exception/ValidationException.php',
+    'Funnelion\\FormEvent\\Attachment' => $vendorDir . '/funnelion/sdk/src/FormEvent/Attachment.php',
     'Funnelion\\FormEvent\\Request' => $vendorDir . '/funnelion/sdk/src/FormEvent/Request.php',
     'Funnelion\\FormEvent\\Response' => $vendorDir . '/funnelion/sdk/src/FormEvent/Response.php',
     'Funnelion\\Html\\ZoneSwapper' => $vendorDir . '/funnelion/sdk/src/Html/ZoneSwapper.php',

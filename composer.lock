@@ -12,7 +12,7 @@
             "dist": {
                 "type": "path",
                 "url": "../funnelion-php",
-                "reference": "48d0f30cbfcd517d062472a3c186e3291678307a"
+                "reference": "846738728709a7cccdfa6b6b2604363e000e2ac2"
             },
             "require": {
                 "ext-curl": "*",

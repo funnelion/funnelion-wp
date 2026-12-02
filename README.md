@@ -79,8 +79,12 @@ do_action('funnelion_form_event', [
     'email' => $email,
     'name'  => $name,
     'phone' => $phone,
-], $optional_form_id);
+], 'quote', 'Quote request');
 ```
+
+The second argument names the form — any stable key of yours (`'quote'`), or a WordPress post id — and the third is its title. Funnelion lists each form on its **Forms** screen after the first submission; without a key, all of them land on one *Website form*. Contact Form 7 forms are named after their CF7 title, and WooCommerce orders go to one *WooCommerce checkout* form.
+
+**Uploaded files.** Files a visitor attaches to a Contact Form 7 form (any number of `[file]` fields) are sent to Funnelion as well and can be downloaded from the lead event. CF7 still mails them exactly as before; Funnelion is an extra copy. The upload runs after the visitor already has the form's answer, so it never slows the form down. A file over 10 MB, or past 15 MB in one submission, is recorded by name and size only.
 
 ## Analytics events (GA4 / Meta)
 
