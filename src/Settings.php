@@ -16,6 +16,12 @@ final class Settings
 {
     public const OPTION = 'funnelion_wp_settings';
 
+    /** Numbers swapped into the HTML while the page renders (default). */
+    public const SWAP_SERVER = 'server';
+
+    /** Numbers swapped by a script after load; pages stay cacheable. */
+    public const SWAP_BROWSER = 'browser';
+
     private static ?self $instance = null;
 
     /** @var array<string,mixed>|null */
@@ -49,6 +55,7 @@ final class Settings
         return [
             'enabled'             => true,
             'server_side_token'   => '',
+            'swap_mode'           => self::SWAP_SERVER,
             'base_uri'            => 'https://dash.funnelion.ai',
             'timeout_ms'          => 1500,
             'ga_measurement_id'   => '',
@@ -74,6 +81,11 @@ final class Settings
             return (string) FUNNELION_SERVER_SIDE_TOKEN;
         }
         return trim((string) $this->all()['server_side_token']);
+    }
+
+    public function swapMode(): string
+    {
+        return $this->all()['swap_mode'] === self::SWAP_BROWSER ? self::SWAP_BROWSER : self::SWAP_SERVER;
     }
 
     public function baseUri(): string
@@ -179,6 +191,7 @@ final class Settings
         return [
             'enabled'             => !empty($in['enabled']),
             'server_side_token'   => sanitize_text_field((string) ($in['server_side_token'] ?? '')),
+            'swap_mode'           => ($in['swap_mode'] ?? '') === self::SWAP_BROWSER ? self::SWAP_BROWSER : self::SWAP_SERVER,
             'base_uri'            => esc_url_raw((string) ($in['base_uri'] ?? $d['base_uri'])),
             'timeout_ms'          => max(100, (int) ($in['timeout_ms'] ?? $d['timeout_ms'])),
             'ga_measurement_id'   => sanitize_text_field((string) ($in['ga_measurement_id'] ?? '')),
@@ -231,6 +244,18 @@ final class Settings
                                 <input type="text" id="fw_token" class="regular-text code" name="<?php echo esc_attr(self::OPTION); ?>[server_side_token]" value="<?php echo esc_attr($o['server_side_token']); ?>" autocomplete="off">
                                 <p class="description"><?php echo esc_html__('The Site\'s server-side token from the Funnelion dashboard.', 'funnelion-wp'); ?></p>
                             <?php endif; ?>
+                        </td>
+                    </tr>
+                    <tr>
+                        <th scope="row"><?php echo esc_html__('Number swapping', 'funnelion-wp'); ?></th>
+                        <td>
+                            <fieldset>
+                                <label><input type="radio" name="<?php echo esc_attr(self::OPTION); ?>[swap_mode]" value="<?php echo esc_attr(self::SWAP_SERVER); ?>" <?php checked($o['swap_mode'] !== self::SWAP_BROWSER); ?>> <?php echo esc_html__('On the server (default)', 'funnelion-wp'); ?></label>
+                                <p class="description"><?php echo esc_html__('Numbers are in the HTML from the first byte, invisible to ad blockers. Pages with numbers are kept out of the page cache, and a new visitor\'s first page waits for the Funnelion API.', 'funnelion-wp'); ?></p>
+                                <br>
+                                <label><input type="radio" name="<?php echo esc_attr(self::OPTION); ?>[swap_mode]" value="<?php echo esc_attr(self::SWAP_BROWSER); ?>" <?php checked($o['swap_mode'] === self::SWAP_BROWSER); ?>> <?php echo esc_html__('In the browser', 'funnelion-wp'); ?></label>
+                                <p class="description"><?php echo esc_html__('Pages stay in the page cache and never wait for Funnelion. A small script asks this site for the visitor\'s numbers after the page loads, so the printed number shows for a moment first, and visitors without JavaScript keep it. Purge the page cache after switching.', 'funnelion-wp'); ?></p>
+                            </fieldset>
                         </td>
                     </tr>
                     <tr>

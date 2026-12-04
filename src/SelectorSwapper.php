@@ -39,7 +39,7 @@ final class SelectorSwapper
             }
 
             $display = Mask::apply($zone->maskPattern, $zone->address);
-            $newHref = $this->hrefFor($zone->channelKind, $zone->address);
+            $newHref = self::hrefFor($zone->channelKind, $zone->address);
 
             foreach ($zone->selectors as $selector) {
                 $html = $this->applyAnchorSelector($html, (string) $selector, $zone->channelKind, $newHref, $display);
@@ -50,7 +50,7 @@ final class SelectorSwapper
     }
 
     /** Build the dialable/mailable href for the resolved address. */
-    private function hrefFor(string $channelKind, string $address): string
+    public static function hrefFor(string $channelKind, string $address): string
     {
         if ($channelKind === 'email') {
             return 'mailto:'.$address;

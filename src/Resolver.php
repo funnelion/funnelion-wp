@@ -15,9 +15,10 @@ use Funnelion\Resolve\Response as ResolveResponse;
 use Throwable;
 
 /**
- * Front-end DNI: resolve the visitor early, set the session cookie while
- * headers are still open, then swap data-funnelion zones in the fully
- * rendered page via an output buffer. Fail-open at every step.
+ * Server-mode DNI: resolve the visitor early, set the session cookie while
+ * headers are still open, then swap the zones in the fully rendered page
+ * via an output buffer. Fail-open at every step. Browser mode (BrowserSwap)
+ * reuses resolveVisitor() from a REST endpoint instead.
  */
 final class Resolver
 {
@@ -49,74 +50,100 @@ final class Resolver
         // out. Fail-open must not mean fail-cached.
         $this->markUncacheable();
 
+        $this->response = $this->resolveVisitor(
+            url:      Support::currentUrl(),
+            referrer: Support::referrer(),
+            language: Support::language(),
+        );
+
+        if ($this->response === null) {
+            return;
+        }
+
+        ob_start([$this, 'swap']);
+    }
+
+    /**
+     * Resolve the visitor making this request, set or renew their session
+     * cookie, and return their swap zones; null on any failure (fail-open).
+     *
+     * Shared by both swap modes: server mode calls it while rendering the
+     * page, browser mode from the same-origin REST endpoint the page's
+     * script calls after load (BrowserSwap). The request's own cookie,
+     * IP and user agent are the visitor's in both cases; the page URL,
+     * referrer and language are passed in because a REST call only knows
+     * them from what the browser sends.
+     *
+     * A known visitor's zones are reused from a transient for the cache
+     * TTL, so most page views make no resolve call at all. The TTL is
+     * kept well below the pool's idle timeout, so an actively browsing
+     * visitor still re-resolves often enough to keep their server-side
+     * number assignment alive. A cache hit still reports the page view
+     * after the response, or the visitor's path skips every page served
+     * from the cache.
+     */
+    public function resolveVisitor(string $url, ?string $referrer, ?string $language): ?ResolveResponse
+    {
         $settings  = Settings::instance();
         $ttl       = $settings->cacheTtl();
         $visitorId = Session::readFromGlobals();
 
-        // Cache hit: a known visitor's resolved zones are reused for the
-        // TTL window, so most page views make no API call at all. The TTL
-        // is kept well below the pool's idle timeout, so an actively
-        // browsing visitor still re-resolves often enough to keep their
-        // server-side number assignment alive.
         if ($ttl > 0 && $visitorId !== null) {
             $cached = get_transient($this->cacheKey($visitorId));
             if (is_array($cached)) {
                 Support::log('cache hit — no resolve call');
-                $this->response = ResolveResponse::fromArray($cached);
-                ob_start([$this, 'swap']); // cookie already present; no resolve call
-                // Funnelion still has to learn which page this is, or the
-                // visitor's path skips every page served from the cache.
-                $this->reportPageViewAfterResponse($visitorId);
-                return;
+                $this->reportPageViewAfterResponse($visitorId, $url, $language);
+
+                return ResolveResponse::fromArray($cached);
             }
         }
 
         $client = $this->plugin->client();
         if ($client === null) {
-            return;
+            return null;
         }
 
         Support::log('resolve API call');
 
         try {
-            $this->response = $client->resolveOrNull(new ResolveRequest(
-                url:         Support::currentUrl(),
+            $response = $client->resolveOrNull(new ResolveRequest(
+                url:         $url,
                 ip:          Support::clientIp(),
-                referrer:    Support::referrer(),
+                referrer:    $referrer,
                 userAgent:   Support::userAgent(),
                 visitorId:   $visitorId,
-                language:    Support::language(),
+                language:    $language,
                 gaClientId:  Support::gaClientId(),
                 gaSessionId: Support::gaSessionId($settings->gaMeasurementId()),
             ));
         } catch (Throwable $e) {
             Support::log('resolve threw: ' . $e->getMessage());
-            $this->response = null;
+            $response = null;
         }
 
-        if ($this->response === null) {
+        if ($response === null) {
             Support::log('resolve returned null (fail-open)');
-            return;
+            return null;
         }
 
         // Continue the session on subsequent requests.
-        if ($this->response->visitorId !== null && !headers_sent()) {
+        if ($response->visitorId !== null && !headers_sent()) {
             header('Set-Cookie: ' . Session::headerValue(
-                visitorId: $this->response->visitorId,
+                visitorId: $response->visitorId,
                 secure:    is_ssl(),
             ), false);
         }
 
         // Cache this visitor's resolution to skip the API call next time.
-        if ($ttl > 0 && $this->response->visitorId !== null) {
+        if ($ttl > 0 && $response->visitorId !== null) {
             set_transient(
-                $this->cacheKey($this->response->visitorId),
-                $this->responseToArray($this->response),
+                $this->cacheKey($response->visitorId),
+                $this->responseToArray($response),
                 $ttl,
             );
         }
 
-        ob_start([$this, 'swap']);
+        return $response;
     }
 
     /**
@@ -129,7 +156,7 @@ final class Resolver
      * response to the visitor first under PHP-FPM / LiteSpeed, so the
      * visitor never waits on it. Fail-silent.
      */
-    private function reportPageViewAfterResponse(string $visitorId): void
+    private function reportPageViewAfterResponse(string $visitorId, string $url, ?string $language): void
     {
         $settings = Settings::instance();
         $token    = $settings->token();
@@ -149,8 +176,8 @@ final class Resolver
 
         $request  = new PageViewRequest(
             visitorId:   $visitorId,
-            url:         Support::currentUrl(),
-            language:    Support::language(),
+            url:         $url,
+            language:    $language,
             gaClientId:  Support::gaClientId(),
             gaSessionId: Support::gaSessionId($settings->gaMeasurementId()),
         );

@@ -50,7 +50,14 @@ final class Plugin
             return; // not configured — stay completely inert
         }
 
-        (new Resolver($this))->boot();
+        $resolver = new Resolver($this);
+        if ($settings->swapMode() === Settings::SWAP_BROWSER) {
+            // Pages stay cacheable; numbers arrive from a same-origin REST
+            // call once the page has loaded.
+            (new BrowserSwap($resolver))->boot();
+        } else {
+            $resolver->boot();
+        }
 
         if ($settings->analyticsEventsEnabled()) {
             (new AnalyticsEvents($this))->boot();

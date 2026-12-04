@@ -66,9 +66,26 @@ The element must be a **leaf** (text only, no nested tags). `tel:`/`mailto:` hre
 
 Zones whose selectors look like `a[href="tel:…"]` / `a[href^="mailto:…"]` (`=`, `^=`, `$=`, `*=`) are swapped with no theme changes. The href is rewritten, and so is the visible address: a text-only link has its text replaced; a link with markup inside (an icon `<span>`/`<img>`, the number in a `<p>`) keeps that markup and only the text and `title`/`alt`/`aria-label` values that spell the link's original address are replaced. Phones match on the last 8 digits, so `+370 678 39400`, `+37067839400` and `8 678 39400` are all recognised.
 
+## Server or browser swapping
+
+**Settings → Funnelion → Number swapping** picks where the numbers are placed. The default is the server, which is how every version before 0.10.0 worked.
+
+| | On the server (default) | In the browser |
+|---|---|---|
+| Where numbers are placed | In the HTML while the page renders | By a deferred script after load (`assets/browser-swap.js`) |
+| Page cache | Pages are kept out of it (see below) | Pages stay cacheable |
+| A new visitor's first page | Waits for the Funnelion API (fail-open after the timeout) | Never waits for Funnelion |
+| What the visitor sees | The tracking number from the first byte | The printed number for a moment, then the tracking number |
+| Ad blockers, Safari ITP | Not affected | Not affected: the script calls this site, not Funnelion |
+| Visitors without JavaScript, most bots | Get a tracking number | Keep the printed number and claim none |
+
+In browser mode the script posts the page URL, referrer and language to `POST /wp-json/funnelion/v1/session`. That endpoint runs the same resolve as the server mode, with the visitor's IP, user agent and HttpOnly `funnelion_session` cookie, and answers with each zone's href, display text and selectors. The selectors run through `document.querySelectorAll`, so the attribute values must match the DOM: write `[WWW]` where the page source has `&#091;WWW&#093;`. A repeat page view within the session cache TTL shows the numbers from `sessionStorage` at once. The call still goes out, so Funnelion records the page view.
+
+Purge the page cache after switching modes in either direction.
+
 ## Page caching
 
-A page with swapped numbers belongs to one visitor, so the plugin keeps it out of page caches: it defines `DONOTCACHEPAGE` (honoured by WP Rocket, W3 Total Cache, WP Super Cache, WP-Optimize, LiteSpeed Cache) and sends no-store headers for proxies/CDNs. Purge the page cache once after activating, or pages cached before the plugin was installed keep being served with the original numbers.
+In server mode a page with swapped numbers belongs to one visitor, so the plugin keeps it out of page caches: it defines `DONOTCACHEPAGE` (honoured by WP Rocket, W3 Total Cache, WP Super Cache, WP-Optimize, LiteSpeed Cache) and sends no-store headers for proxies/CDNs. Purge the page cache once after activating, or pages cached before the plugin was installed keep being served with the original numbers. Browser mode does neither.
 
 ## Conversions
 
